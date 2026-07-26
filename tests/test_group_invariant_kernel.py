@@ -119,6 +119,15 @@ def compare_with_manual_kernel_matrix(
     )
     assert torch.allclose(k_G_xy_matrix, manual_k_G_xy_matrix)
 
+    # Check diag mode (fast path used by GP prediction) matches the diagonal
+    # of the full matrix
+    assert torch.allclose(
+        k_G(x, y, diag=True), torch.diagonal(k_G_xy_matrix, dim1=-2, dim2=-1)
+    )
+    assert torch.allclose(
+        k_G(x, x, diag=True), torch.diagonal(k_G_xx_matrix, dim1=-2, dim2=-1)
+    )
+
 
 def test_anisotropic_group_invariant():
     compare_with_manual_kernel_matrix(
