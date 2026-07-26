@@ -1,13 +1,7 @@
-from functools import lru_cache
 from typing import Callable
 
 import gpytorch
 import torch
-
-
-@lru_cache(maxsize=None)
-def _triu_indices(G: int, device: torch.device) -> torch.Tensor:
-    return torch.triu_indices(G, G, device=device)
 
 
 class GroupInvariantKernel(gpytorch.kernels.Kernel):
@@ -47,25 +41,6 @@ class GroupInvariantKernel(gpytorch.kernels.Kernel):
         self.transformations = transformations
         self.isotropic = isotropic
         self.normalize = normalize
-
-    def _self_covariance_sum(self, orbits_transpose: torch.Tensor) -> torch.Tensor:
-        r"""Compute :math:`\sum_{g,h \in G} k(g(x)_n, h(x)_n)` for each point n.
-
-        The base kernel is symmetric (k(a,b) = k(b,a), a requirement for any
-        valid covariance function), so the G x G sum equals twice the sum over
-        the upper triangle (including the diagonal) minus the diagonal itself
-        - this halves the number of base kernel evaluations versus computing
-        the full G x G matrix.
-        """
-        G = orbits_transpose.shape[-2]
-        i_idx, j_idx = _triu_indices(G, orbits_transpose.device)
-        x_i = orbits_transpose[..., i_idx, :]  # (..., N, G(G+1)/2, d)
-        x_j = orbits_transpose[..., j_idx, :]  # (..., N, G(G+1)/2, d)
-        upper_sum = self.base_kernel(x_i, x_j, diag=True).sum(-1)  # (..., N)
-        diag_sum = (
-            self.base_kernel(orbits_transpose, orbits_transpose, diag=True).sum(-1)
-        )  # (..., N)
-        return 2 * upper_sum - diag_sum
 
     def forward(
         self,
@@ -148,10 +123,18 @@ class GroupInvariantKernel(gpytorch.kernels.Kernel):
             x1_orbits_transpose = x1_orbits.transpose(-2, -3)  # (..., N, G, d)
             x2_orbits_transpose = x2_orbits.transpose(-2, -3)  # (..., M, G, d)
 
-            # Shape (..., N) / (..., M); O(N G^2 / 2) via base kernel symmetry,
-            # cheap regardless of diag
-            K_x1x1 = self._self_covariance_sum(x1_orbits_transpose)
-            K_x2x2 = self._self_covariance_sum(x2_orbits_transpose)
+            # Shape (..., N); already O(NG^2), cheap regardless of diag
+            K_x1x1 = (
+                self.base_kernel(x1_orbits_transpose, x1_orbits_transpose)
+                .sum(-1)
+                .sum(-1)
+            )
+            # Shape (..., M)
+            K_x2x2 = (
+                self.base_kernel(x2_orbits_transpose, x2_orbits_transpose)
+                .sum(-1)
+                .sum(-1)
+            )
             if diag:
                 # Shape (..., N)
                 K_x1x2 = (
